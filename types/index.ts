@@ -9,4 +9,5 @@ export interface MovieInterface {
   genre: string;
   year: string;
   rating?: number;
+  type?: string;
 }
