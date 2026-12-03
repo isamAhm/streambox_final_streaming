@@ -1,0 +1,89 @@
+╔════════════════════════════════════════════════════════════════╗
+║              STREAMBOX APK - QUICK SHARE GUIDE                 ║
+╚════════════════════════════════════════════════════════════════╝
+
+📱 APK FILE LOCATION:
+   /releases/Streambox-v1.0.apk
+   
+📊 FILE INFO:
+   • Version: 1.0 (Debug)
+   • Size: 4.2 MB
+   • Date: October 21, 2026
+   
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+🚀 FASTEST SHARING METHODS:
+
+1️⃣  GOOGLE DRIVE (Recommended)
+   • Upload APK to drive.google.com
+   • Right-click → Share → Get Link
+   • Copy link and send to users
+   
+2️⃣  EMAIL
+   • Attach Streambox-v1.0-debug.apk
+   • Send to recipients
+   • They download and install
+   
+3️⃣  MESSAGING APPS
+   • Send APK via WhatsApp/Telegram
+   • Recipients tap to install
+   
+4️⃣  USB TRANSFER
+   • Copy APK to USB drive
+   • Connect to Android device
+   • Install from file manager
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+📱 INSTALLATION INSTRUCTIONS (For Users):
+
+Step 1: Enable Unknown Sources
+   Settings → Security → Unknown Sources → Enable
+   
+Step 2: Download/Receive APK
+   Get the file from shared link or transfer
+   
+Step 3: Install
+   Tap the APK file → Install → Open
+   
+Step 4: Enjoy!
+   Login or continue as guest
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+⚠️  IMPORTANT NOTES:
+
+• This is a DEBUG build (for testing)
+• Users need to enable "Unknown Sources"
+• Cannot be published to Play Store (debug build)
+• For Play Store: Create a RELEASE build with signing
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+✅ WHAT'S INCLUDED:
+
+✓ Custom Streambox Icon
+✓ Screen Rotation (fullscreen videos)
+✓ Guest Mode
+✓ Ad Blocking
+✓ Movies, Series, Anime
+✓ Live TV & Sports
+✓ Watchlist & Continue Watching
+✓ Cinema Room (watch together)
+✓ Search & Authentication
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+🔗 QUICK COPY TO DESKTOP:
+
+Terminal command:
+cp "releases/Streambox-v1.0-debug.apk" ~/Desktop/
+
+Then upload to cloud or attach to email!
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+📚 MORE INFO:
+   See APK_DISTRIBUTION_GUIDE.md for detailed instructions
+   
+🎉 READY TO SHARE!

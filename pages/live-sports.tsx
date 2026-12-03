@@ -8,6 +8,7 @@ import {
     MagnifyingGlassIcon,
     XMarkIcon,
 } from '@heroicons/react/24/outline';
+import { getStreams as getStreamFreeStreams, mapCategoryToSport, extractQuality, isHD as isStreamFreeHD } from '@/libs/streamfree';
 
 /* ------------------------------------------------------------------ */
 /* Types                                                               */
@@ -27,6 +28,7 @@ interface ApiMatch {
     popular?: boolean;
     teams?: { home?: ApiTeam; away?: ApiTeam };
     sources?: { source: string; id: string }[];
+    league?: string;
     [key: string]: any;
 }
 
@@ -63,7 +65,7 @@ interface CdnEvent {
 
 type Status = 'live' | 'upcoming' | 'finished';
 type StatusFilter = 'all' | 'live' | 'today' | 'upcoming' | 'finished';
-type ServerGroup = 'streamed' | 'cdn';
+type ServerGroup = 'streamed' | 'cdn' | 'streamfree';
 
 interface TeamInfo {
     name?: string;
@@ -81,7 +83,9 @@ interface Game {
     away?: TeamInfo;
     sources: { source: string; id: string }[]; // Streamed (Server 1)
     cdnChannels: CdnChannel[];                 // CDN Live TV (Server 2)
+    streamfreeSources: string[];                // StreamFree (Server 3) - direct embed URLs
     league: string;
+    poster?: string; // Poster/thumbnail image URL
 }
 
 interface LeagueGroup {
@@ -97,7 +101,7 @@ interface LeagueGroup {
 /* ------------------------------------------------------------------ */
 
 // If the browser blocks requests (CORS), point this at your own proxy route instead.
-const API_BASE = 'https://streamed.pk';
+const API_BASE = 'https://api.ppv.st/api';
 const CDN_URL = 'https://api.cdnlivetv.is/api/v1/events/sports/?user=cdnlivetv&plan=free';
 
 const TOP_THRESHOLD = 40;
@@ -263,7 +267,22 @@ const prettySport = (category: string) =>
         )
         .join(' ');
 
-const badgeUrl = (badge?: string) => (badge ? `${API_BASE}/api/images/badge/${badge}.webp` : '');
+const badgeUrl = (badge?: string) => badge && badge.startsWith('http') ? badge : '';
+
+const parseTeamsFromTitle = (title: string): { home?: string; away?: string } | null => {
+    // Match patterns like "Team A vs Team B", "Team A v Team B", "Team A - Team B", "Team A @ Team B"
+    const vsPattern = /^(.+?)\s+(?:vs\.?|v\.?|versus|-|@)\s+(.+?)$/i;
+    const match = title.match(vsPattern);
+
+    if (match) {
+        return {
+            home: match[1].trim(),
+            away: match[2].trim()
+        };
+    }
+
+    return null;
+};
 
 const sameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString();
 
@@ -317,7 +336,10 @@ const sortSports = (keys: string[]) =>
 
 const liveCount = (g: LeagueGroup) => g.games.filter(x => x.status === 'live').length;
 
-const serverCount = (g: Game) => (g.sources.length > 0 ? 1 : 0) + (g.cdnChannels.length > 0 ? 1 : 0);
+const serverCount = (g: Game) =>
+    (g.sources.length > 0 ? 1 : 0) +
+    (g.cdnChannels.length > 0 ? 1 : 0) +
+    (g.streamfreeSources.length > 0 ? 1 : 0);
 
 /* ----- league detection (Streamed has no league field) ----- */
 
@@ -331,6 +353,7 @@ const teamLeague = (name?: string): string | null => {
 };
 
 const detectLeague = (m: ApiMatch, category: string): string => {
+    // First check if league/tournament is explicitly provided in API
     const fromApi = m.league ?? m.tournament ?? m.competition;
     if (typeof fromApi === 'string' && fromApi.trim()) return fromApi.trim();
     if (fromApi && typeof fromApi === 'object' && fromApi.name) return String(fromApi.name);
@@ -383,7 +406,9 @@ const toGame = (m: ApiMatch, liveIds: Set<string>, liveKnown: boolean, now: numb
         away: m.teams?.away ? { name: m.teams.away.name, img: badgeUrl(m.teams.away.badge) } : undefined,
         sources: Array.isArray(m.sources) ? m.sources : [],
         cdnChannels: [],
+        streamfreeSources: [],
         league: detectLeague(m, category),
+        poster: m.poster, // Include poster image
     };
 };
 
@@ -546,7 +571,61 @@ const mergeCdn = (games: Game[], cdn: CdnEvent[]): Game[] => {
             away: c.awayTeam ? { name: c.awayTeam, img: c.awayTeamIMG } : undefined,
             sources: [],
             cdnChannels: c.channels,
+            streamfreeSources: [],
             league: c.tournament || prettySport(c.sport),
+            poster: c.homeTeamIMG || c.awayTeamIMG, // Use team image as poster
+        });
+    });
+
+    return merged;
+};
+
+/* ------------------------------------------------------------------ */
+/* StreamFree (Server 3) - Mobile-Friendly Provider                   */
+/* ------------------------------------------------------------------ */
+
+const mergeStreamFree = (games: Game[], streamFreeStreams: any[]): Game[] => {
+    const merged = [...games];
+    const originals = games.length;
+
+    streamFreeStreams.forEach((stream, i) => {
+        if (!stream.sources || stream.sources.length === 0) return;
+
+        const sport = mapCategoryToSport(stream.category);
+        const date = new Date(stream.match_timestamp * 1000);
+
+        // Try to match with existing games
+        const target = games.slice(0, originals).find(g => {
+            if (g.sport !== sport) return false;
+            // Match by similar time (within 12 hours) and title similarity
+            const timeDiff = Math.abs(g.date.getTime() - date.getTime());
+            if (timeDiff > MATCH_WINDOW_MS) return false;
+
+            const titleMatch = normalizeText(g.title).includes(normalizeText(stream.name)) ||
+                normalizeText(stream.name).includes(normalizeText(g.title));
+            return titleMatch;
+        });
+
+        if (target) {
+            target.streamfreeSources = [...target.streamfreeSources, ...stream.sources];
+            return;
+        }
+
+        // Create new game if no match found
+        merged.push({
+            id: `streamfree-${sport}-${stream.stream_key}-${i}`,
+            title: stream.name,
+            sport,
+            date,
+            status: 'live', // StreamFree only returns live streams
+            popular: false,
+            home: undefined,
+            away: undefined,
+            sources: [],
+            cdnChannels: [],
+            streamfreeSources: stream.sources,
+            league: stream.league || prettySport(sport),
+            poster: stream.thumbnail_url, // StreamFree provides thumbnail
         });
     });
 
@@ -576,6 +655,7 @@ const LiveSports = () => {
     const [streamsLoading, setStreamsLoading] = useState(false);
     const [streamIndex, setStreamIndex] = useState(0);
     const [cdnIndex, setCdnIndex] = useState(0);
+    const [streamFreeIndex, setStreamFreeIndex] = useState(0);
 
     // Scroll refs and arrow visibility state
     const tabsRef = useRef<HTMLDivElement>(null);
@@ -583,6 +663,7 @@ const LiveSports = () => {
     const chipsRef = useRef<HTMLDivElement>(null);
     const streamsRef = useRef<HTMLDivElement>(null);
     const cdnRef = useRef<HTMLDivElement>(null);
+    const streamFreeRef = useRef<HTMLDivElement>(null);
 
     const [showTabsLeft, setShowTabsLeft] = useState(false);
     const [showTabsRight, setShowTabsRight] = useState(false);
@@ -594,6 +675,8 @@ const LiveSports = () => {
     const [showStreamsRight, setShowStreamsRight] = useState(false);
     const [showCdnLeft, setShowCdnLeft] = useState(false);
     const [showCdnRight, setShowCdnRight] = useState(false);
+    const [showStreamFreeLeft, setShowStreamFreeLeft] = useState(false);
+    const [showStreamFreeRight, setShowStreamFreeRight] = useState(false);
 
     // Scroll handlers
     const handleScroll = useCallback((ref: React.RefObject<HTMLDivElement>, direction: 'left' | 'right') => {
@@ -625,6 +708,7 @@ const LiveSports = () => {
             checkScrollPosition(chipsRef, setShowChipsLeft, setShowChipsRight);
             checkScrollPosition(streamsRef, setShowStreamsLeft, setShowStreamsRight);
             checkScrollPosition(cdnRef, setShowCdnLeft, setShowCdnRight);
+            checkScrollPosition(streamFreeRef, setShowStreamFreeLeft, setShowStreamFreeRight);
         };
 
         checkAll();
@@ -636,44 +720,87 @@ const LiveSports = () => {
         try {
             setError(null);
 
-            const [allRes, liveRes, cdnRes] = await Promise.allSettled([
-                fetchJson('/api/matches/all'),
-                fetchJson('/api/matches/live'),
+            const [streamsRes, cdnRes, streamFreeRes] = await Promise.allSettled([
+                fetchJson('/streams'),  // PPV.ST returns all streams in one call
                 fetchCdn(),
+                getStreamFreeStreams(), // Fetch all live StreamFree streams
             ]);
 
-            const streamedOk = allRes.status === 'fulfilled' || liveRes.status === 'fulfilled';
+            const streamedOk = streamsRes.status === 'fulfilled';
             const cdnOk = cdnRes.status === 'fulfilled';
+            const streamFreeOk = streamFreeRes.status === 'fulfilled';
 
-            if (!streamedOk && !cdnOk) {
-                throw new Error('Both servers are unreachable right now');
+            if (!streamedOk && !cdnOk && !streamFreeOk) {
+                throw new Error('All servers are unreachable right now');
             }
 
-            const all: ApiMatch[] =
-                allRes.status === 'fulfilled' && Array.isArray(allRes.value) ? allRes.value : [];
-            const live: ApiMatch[] =
-                liveRes.status === 'fulfilled' && Array.isArray(liveRes.value) ? liveRes.value : [];
-            const liveKnown = liveRes.status === 'fulfilled';
+            // PPV.ST returns {success, streams: [{category, streams: [...]}]}
+            const ppvData = streamedOk ? (streamsRes as PromiseFulfilledResult<any>).value : null;
+            const allStreams: ApiMatch[] = [];
 
-            const byId = new Map<string, ApiMatch>();
-            [...all, ...live].forEach(m => {
-                if (m && m.id && !byId.has(String(m.id))) byId.set(String(m.id), m);
-            });
+            if (ppvData && ppvData.streams && Array.isArray(ppvData.streams)) {
+                // Flatten the category-based structure
+                ppvData.streams.forEach((categoryGroup: any) => {
+                    if (categoryGroup.streams && Array.isArray(categoryGroup.streams)) {
+                        categoryGroup.streams.forEach((stream: any) => {
+                            // Parse team names from title
+                            const teams = parseTeamsFromTitle(stream.name);
 
-            const liveIds = new Set(live.map(m => String(m.id)));
+                            allStreams.push({
+                                id: String(stream.id),
+                                title: stream.name,
+                                category: stream.category_name || categoryGroup.category,
+                                date: stream.starts_at ? stream.starts_at * 1000 : Date.now(),
+                                poster: stream.poster, // Use poster as game thumbnail
+                                league: stream.league || stream.tournament, // Extract league if available
+                                popular: false,
+                                teams: teams ? {
+                                    home: { name: teams.home, badge: stream.poster }, // Use poster as team badge
+                                    away: { name: teams.away, badge: stream.poster }
+                                } : undefined,
+                                sources: stream.substreams && stream.substreams.length > 0
+                                    ? stream.substreams.map((s: any, idx: number) => ({
+                                        source: 'ppv',
+                                        id: s.uri_name,
+                                        embedUrl: s.iframe,
+                                        streamNo: idx + 1,
+                                        language: s.locale || 'en',
+                                        hd: s.source_tag?.includes('HD') || false
+                                    }))
+                                    : [{
+                                        source: 'ppv',
+                                        id: stream.uri_name,
+                                        embedUrl: stream.iframe,
+                                        streamNo: 1,
+                                        language: stream.locale || 'en',
+                                        hd: stream.source_tag?.includes('HD') || false
+                                    }]
+                            });
+                        });
+                    }
+                });
+            }
+
+            const liveIds = new Set<string>(); // PPV.ST streams are already filtered by time
+            const liveKnown = true;
             const now = Date.now();
-            const streamedGames = Array.from(byId.values()).map(m => toGame(m, liveIds, liveKnown, now));
+            const streamedGames = allStreams.map(m => toGame(m, liveIds, liveKnown, now));
 
             const cdnEvents = cdnOk ? (cdnRes as PromiseFulfilledResult<CdnEvent[]>).value : [];
-            const list = mergeCdn(streamedGames, cdnEvents);
+            let list = mergeCdn(streamedGames, cdnEvents);
+
+            const streamFreeData = streamFreeOk ? (streamFreeRes as PromiseFulfilledResult<any>).value : null;
+            const streamFreeStreams = streamFreeData?.streams ?? [];
+            list = mergeStreamFree(list, streamFreeStreams);
 
             console.log(
                 `Streamed: ${streamedOk ? 'ok' : 'FAILED'} (${streamedGames.length} games) · ` +
-                `CDN Live TV: ${cdnOk ? 'ok' : 'FAILED'} (${cdnEvents.length} events)`
+                `CDN Live TV: ${cdnOk ? 'ok' : 'FAILED'} (${cdnEvents.length} events) · ` +
+                `StreamFree: ${streamFreeOk ? 'ok' : 'FAILED'} (${streamFreeStreams.length} streams)`
             );
             console.log(
-                'Games available on BOTH servers:',
-                list.filter(g => g.sources.length > 0 && g.cdnChannels.length > 0).map(g => g.title)
+                'Games with multiple servers:',
+                list.filter(g => serverCount(g) > 1).map(g => `${g.title} (${serverCount(g)} servers)`)
             );
             console.log('Leagues detected:', Array.from(new Set(list.map(g => `${g.sport}: ${g.league}`))));
 
@@ -694,48 +821,51 @@ const LiveSports = () => {
         return () => clearInterval(interval);
     }, [fetchMatches]);
 
-    /* ----- load Streamed streams when a game is opened ----- */
+    /* ----- load PPV.ST streams when a game is opened ----- */
 
     useEffect(() => {
         if (!selectedGame) return;
-        let cancelled = false;
 
-        const load = async () => {
-            setStreams([]);
-            setStreamIndex(0);
+        setStreams([]);
+        setStreamIndex(0);
 
-            if (selectedGame.sources.length === 0) {
-                setStreamsLoading(false);
-                return;
-            }
-
-            setStreamsLoading(true);
-
-            const results = await Promise.allSettled(
-                selectedGame.sources.map(s => fetchJson(`/api/stream/${s.source}/${s.id}`))
-            );
-
-            if (cancelled) return;
-
-            const all: Stream[] = results.flatMap(r =>
-                r.status === 'fulfilled' && Array.isArray(r.value) ? (r.value as Stream[]) : []
-            );
-            const valid = all.filter(s => s && s.embedUrl);
-            valid.sort((a, b) => Number(b.hd) - Number(a.hd) || a.streamNo - b.streamNo);
-
-            setStreams(valid);
+        if (selectedGame.sources.length === 0) {
             setStreamsLoading(false);
-
             // Nothing from Server 1? Fall back to Server 2 automatically
-            if (valid.length === 0 && selectedGame.cdnChannels.length > 0) {
+            if (selectedGame.cdnChannels.length > 0) {
                 setServerGroup('cdn');
+            } else if (selectedGame.streamfreeSources.length > 0) {
+                setServerGroup('streamfree');
             }
-        };
+            return;
+        }
 
-        load();
-        return () => {
-            cancelled = true;
-        };
+        setStreamsLoading(true);
+
+        // PPV.ST already provides embed URLs directly in sources
+        // No need to make additional API calls
+        const valid = selectedGame.sources
+            .filter((s: any) => s && s.embedUrl)
+            .map((s: any) => ({
+                id: s.id || '',
+                streamNo: s.streamNo || 1,
+                language: s.language || 'en',
+                hd: s.hd || false,
+                embedUrl: s.embedUrl,
+                source: s.source || 'ppv',
+            }));
+
+        valid.sort((a, b) => Number(b.hd) - Number(a.hd) || a.streamNo - b.streamNo);
+
+        setStreams(valid);
+        setStreamsLoading(false);
+
+        // Nothing from Server 1? Fall back to Server 2 automatically
+        if (valid.length === 0 && selectedGame.cdnChannels.length > 0) {
+            setServerGroup('cdn');
+        } else if (valid.length === 0 && selectedGame.streamfreeSources.length > 0) {
+            setServerGroup('streamfree');
+        }
     }, [selectedGame]);
 
     /* ----- derived data ----- */
@@ -832,9 +962,13 @@ const LiveSports = () => {
 
     const openGame = (game: Game) => {
         if (serverCount(game) === 0) return;
-        setServerGroup(game.sources.length > 0 ? 'streamed' : 'cdn');
+        // Prioritize StreamFree (mobile-friendly), then Streamed, then CDN
+        if (game.streamfreeSources.length > 0) setServerGroup('streamfree');
+        else if (game.sources.length > 0) setServerGroup('streamed');
+        else setServerGroup('cdn');
         setStreamIndex(0);
         setCdnIndex(0);
+        setStreamFreeIndex(0);
         setSelectedGame(game);
     };
 
@@ -850,11 +984,16 @@ const LiveSports = () => {
     if (selectedGame) {
         const hasStreamed = selectedGame.sources.length > 0;
         const hasCdn = selectedGame.cdnChannels.length > 0;
+        const hasStreamFree = selectedGame.streamfreeSources.length > 0;
 
         const currentStream = streams[streamIndex] ?? streams[0];
         const currentCdn = selectedGame.cdnChannels[cdnIndex] ?? selectedGame.cdnChannels[0];
+        const currentStreamFree = selectedGame.streamfreeSources[streamFreeIndex];
 
-        const currentUrl = serverGroup === 'streamed' ? currentStream?.embedUrl : currentCdn?.url;
+        const currentUrl =
+            serverGroup === 'streamed' ? currentStream?.embedUrl :
+                serverGroup === 'cdn' ? currentCdn?.url :
+                    currentStreamFree;
         const waiting = serverGroup === 'streamed' && streamsLoading;
 
         const serverBtn = (active: boolean, enabled: boolean) =>
@@ -899,6 +1038,13 @@ const LiveSports = () => {
                             className={serverBtn(serverGroup === 'cdn', hasCdn)}
                         >
                             Server 2
+                        </button>
+                        <button
+                            disabled={!hasStreamFree}
+                            onClick={() => hasStreamFree && setServerGroup('streamfree')}
+                            className={serverBtn(serverGroup === 'streamfree', hasStreamFree)}
+                        >
+                            Server 3 📱
                         </button>
                     </div>
 
@@ -990,8 +1136,56 @@ const LiveSports = () => {
                         </div>
                     )}
 
-                    {hasStreamed && hasCdn && (
+                    {serverGroup === 'streamfree' && selectedGame.streamfreeSources.length > 1 && (
+                        <div className="relative group/streamfree max-w-full">
+                            {showStreamFreeLeft && (
+                                <button
+                                    onClick={() => handleScroll(streamFreeRef, 'left')}
+                                    className="absolute left-0 top-0 bottom-0 z-10 w-8 bg-gradient-to-r from-black via-black/90 to-transparent flex items-center justify-start pl-1 opacity-0 group-hover/streamfree:opacity-100 transition-opacity duration-300"
+                                >
+                                    <div className="bg-black/80 rounded-full p-0.5 hover:bg-black hover:scale-110 transition-all">
+                                        <ChevronLeftIcon className="w-3 h-3 text-white" />
+                                    </div>
+                                </button>
+                            )}
+
+                            <div
+                                ref={streamFreeRef}
+                                onScroll={() => checkScrollPosition(streamFreeRef, setShowStreamFreeLeft, setShowStreamFreeRight)}
+                                className="flex gap-2 overflow-x-auto max-w-full scrollbar-hide scroll-smooth"
+                                style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
+                            >
+                                {selectedGame.streamfreeSources.map((sourceUrl, index) => {
+                                    const quality = extractQuality(sourceUrl);
+                                    const isHDQuality = isStreamFreeHD(sourceUrl);
+                                    return (
+                                        <button
+                                            key={`streamfree-${index}`}
+                                            onClick={() => setStreamFreeIndex(index)}
+                                            className={subBtn(index === streamFreeIndex)}
+                                        >
+                                            {quality}{isHDQuality ? ' HD' : ''}
+                                        </button>
+                                    );
+                                })}
+                            </div>
+
+                            {showStreamFreeRight && (
+                                <button
+                                    onClick={() => handleScroll(streamFreeRef, 'right')}
+                                    className="absolute right-0 top-0 bottom-0 z-10 w-8 bg-gradient-to-l from-black via-black/90 to-transparent flex items-center justify-end pr-1 opacity-0 group-hover/streamfree:opacity-100 transition-opacity duration-300"
+                                >
+                                    <div className="bg-black/80 rounded-full p-0.5 hover:bg-black hover:scale-110 transition-all">
+                                        <ChevronRightIcon className="w-3 h-3 text-white" />
+                                    </div>
+                                </button>
+                            )}
+                        </div>
+                    )}
+
+                    {(hasStreamed || hasCdn || hasStreamFree) && serverCount(selectedGame) > 1 && (
                         <p className="text-[11px] text-gray-400 bg-black/60 rounded px-2 py-1">
+                            {hasStreamFree && serverGroup !== 'streamfree' && '📱 Try Server 3 (mobile-friendly) · '}
                             Slow or not loading? Switch server.
                         </p>
                     )}
@@ -1037,21 +1231,25 @@ const LiveSports = () => {
 
     const renderTeam = (team?: TeamInfo) =>
         team?.name ? (
-            <div className="flex items-center gap-3 mb-2">
-                {team.img ? (
-                    <img
-                        src={team.img}
-                        alt={team.name}
-                        onError={hideBrokenImage}
-                        loading="lazy"
-                        className="w-8 h-8 object-contain"
-                    />
-                ) : (
-                    <div className="w-8 h-8" />
-                )}
-                <span className="text-white font-semibold truncate">{team.name}</span>
-            </div>
+            <span
+                className="text-white font-semibold text-sm truncate block"
+                title={team.name} // Tooltip showing full team name on hover
+            >
+                {team.name}
+            </span>
         ) : null;
+
+    const renderMatchup = (home?: TeamInfo, away?: TeamInfo) => (
+        <div className="flex items-center justify-center gap-3">
+            <div className="flex-1 text-right min-w-0">
+                {renderTeam(home)}
+            </div>
+            <span className="text-gray-400 font-bold text-sm px-2 shrink-0">VS</span>
+            <div className="flex-1 text-left min-w-0">
+                {renderTeam(away)}
+            </div>
+        </div>
+    );
 
     const renderGame = (game: Game, index: number) => {
         const servers = serverCount(game);
@@ -1059,46 +1257,87 @@ const LiveSports = () => {
         const isLive = game.status === 'live';
         const { day, time } = formatKickoff(game, now);
         const hasTeams = !!(game.home?.name && game.away?.name);
+        const hasPoster = !!game.poster;
 
         return (
             <div
                 key={`${game.id}-${index}`}
                 onClick={() => openGame(game)}
-                className={`rounded-lg p-4 transition border bg-zinc-800 ${isLive ? 'border-red-600/60' : 'border-transparent'
-                    } ${hasStream ? 'hover:bg-zinc-700 cursor-pointer' : 'opacity-60'} ${game.status === 'finished' ? 'opacity-80' : ''
+                className={`rounded-lg overflow-hidden transition border bg-zinc-900 ${isLive ? 'border-red-600/60' : 'border-zinc-800'
+                    } ${hasStream ? 'hover:bg-zinc-800 hover:border-zinc-700 cursor-pointer' : 'opacity-60'} ${game.status === 'finished' ? 'opacity-80' : ''
                     }`}
             >
-                <div className="flex items-center justify-between mb-3">
-                    <span
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold text-white ${isLive ? 'bg-red-600' : game.status === 'upcoming' ? 'bg-blue-600' : 'bg-gray-600'
-                            }`}
-                    >
-                        {isLive && <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />}
-                        {game.status.toUpperCase()}
-                    </span>
-                    <span className="text-gray-400 text-sm">
-                        {day} · {time}
-                    </span>
-                </div>
-
-                {hasTeams ? (
-                    <div className="mb-3">
-                        {renderTeam(game.home)}
-                        {renderTeam(game.away)}
+                {/* Poster Image */}
+                {hasPoster && (
+                    <div className="relative w-full aspect-video bg-zinc-800">
+                        <img
+                            src={game.poster}
+                            alt={game.title}
+                            onError={hideBrokenImage}
+                            loading="lazy"
+                            className="w-full h-full object-cover"
+                        />
+                        {/* Status badge overlay */}
+                        <div className="absolute top-2 left-2">
+                            <span
+                                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold text-white backdrop-blur-sm ${isLive ? 'bg-red-600/90' : game.status === 'upcoming' ? 'bg-blue-600/90' : 'bg-gray-600/90'
+                                    }`}
+                            >
+                                {isLive && <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />}
+                                {game.status.toUpperCase()}
+                            </span>
+                        </div>
+                        {/* Server count overlay */}
+                        {hasStream && (
+                            <div className="absolute bottom-2 right-2">
+                                <span className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-semibold text-white bg-black/70 backdrop-blur-sm">
+                                    📺 {servers}
+                                </span>
+                            </div>
+                        )}
                     </div>
-                ) : (
-                    <div className="text-white font-semibold mb-3">{game.title}</div>
                 )}
 
-                <div className="border-t border-gray-700 pt-3 text-sm flex items-center justify-between">
-                    {hasStream ? (
-                        <span className="text-green-400">
-                            📺 {servers} server{servers > 1 ? 's' : ''}
-                        </span>
-                    ) : (
-                        <span className="text-gray-500">No stream available</span>
+                {/* Game Info */}
+                <div className="p-4">
+                    {!hasPoster && (
+                        <div className="flex items-center justify-between mb-3">
+                            <span
+                                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold text-white ${isLive ? 'bg-red-600' : game.status === 'upcoming' ? 'bg-blue-600' : 'bg-gray-600'
+                                    }`}
+                            >
+                                {isLive && <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />}
+                                {game.status.toUpperCase()}
+                            </span>
+                            <span className="text-gray-400 text-sm">
+                                {day} · {time}
+                            </span>
+                        </div>
                     )}
-                    {game.popular && <span className="text-yellow-500 text-xs font-semibold">⭐ Popular</span>}
+
+                    {hasTeams ? (
+                        <div className={hasPoster ? 'mb-2' : 'mb-3'}>
+                            {renderMatchup(game.home, game.away)}
+                        </div>
+                    ) : (
+                        <div className={`text-white font-semibold ${hasPoster ? 'mb-2' : 'mb-3'}`}>
+                            {game.title}
+                        </div>
+                    )}
+
+                    <div className="flex items-center justify-between text-sm">
+                        <span className="text-gray-400">
+                            {day} · {time}
+                        </span>
+                        <div className="flex items-center gap-2">
+                            {!hasPoster && hasStream && (
+                                <span className="text-green-400 text-xs">
+                                    📺 {servers}
+                                </span>
+                            )}
+                            {game.popular && <span className="text-yellow-500 text-xs font-semibold">⭐</span>}
+                        </div>
+                    </div>
                 </div>
             </div>
         );
@@ -1140,7 +1379,7 @@ const LiveSports = () => {
                 </button>
 
                 {!isCollapsed && (
-                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 mt-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4 mt-4">
                         {group.games.map(renderGame)}
                     </div>
                 )}
