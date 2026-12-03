@@ -185,7 +185,7 @@ const Search = () => {
                             type="text"
                             value={searchQuery}
                             onChange={(e) => setSearchQuery(e.target.value)}
-                            placeholder="Search for movies and TV shows..."
+                            placeholder="Search for movies, TV shows and anime..."
                             className="w-full px-6 py-4 bg-transparent text-white rounded-lg border border-gray-700 focus:border-blue-500 focus:outline-none text-lg"
                             autoFocus
                         />
@@ -214,12 +214,23 @@ const Search = () => {
                                     <h2 className="text-white text-2xl md:text-3xl font-semibold">
                                         Search Results for &quot;{q}&quot;
                                     </h2>
-                                    {isEnriching && (
-                                        <div className="flex items-center gap-2 text-blue-400 text-sm">
-                                            <div className="animate-spin rounded-full h-4 w-4 border-t-2 border-b-2 border-blue-400"></div>
-                                            <span>Loading more results...</span>
-                                        </div>
-                                    )}
+                                    <div className="flex items-center gap-4">
+                                        {isEnriching && (
+                                            <div className="flex items-center gap-2 text-blue-400 text-sm">
+                                                <div className="animate-spin rounded-full h-4 w-4 border-t-2 border-b-2 border-blue-400"></div>
+                                                <span>Loading more results...</span>
+                                            </div>
+                                        )}
+                                        <button
+                                            onClick={() => router.back()}
+                                            className="flex items-center gap-2 text-zinc-400 hover:text-white text-sm transition font-medium"
+                                        >
+                                            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 19l-7-7m0 0l7-7m-7 7h18" />
+                                            </svg>
+                                            Back
+                                        </button>
+                                    </div>
                                 </div>
                                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3 md:gap-4 pb-8">
                                     {results.map((result) => (
@@ -255,7 +266,7 @@ const Search = () => {
                 {/* Initial State */}
                 {!hasSearched && !isLoading && (
                     <div className="text-center py-20">
-                        <p className="text-gray-400 text-xl">Search for your favorite movies and TV shows</p>
+                        <p className="text-gray-400 text-xl">Search for your favorite movies, TV shows and anime</p>
                     </div>
                 )}
             </div>

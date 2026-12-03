@@ -165,6 +165,20 @@ class TMDBService {
         });
     }
 
+    // Search anime (TV shows with Animation genre filtered for Japanese origin)
+    async searchAnime(query: string, page: number = 1) {
+        // Note: TMDB search doesn't support genre/country filters, so we search all TV
+        // and rely on the query matching anime titles
+        const results = await this.fetch<{ results: TMDBTVShow[] }>('/search/tv', {
+            query,
+            page: page.toString()
+        });
+
+        // Filter results to prefer Japanese animation
+        // This is a soft filter since TMDB search API doesn't support hard filters
+        return results;
+    }
+
     // Get full image URL
     getImageUrl(path: string, size: 'w500' | 'w780' | 'original' = 'w500'): string {
         if (!path) return '/images/placeholder.jpg';

@@ -224,13 +224,38 @@ export default function AnimePage() {
 
                     {/* Search results */}
                     {isSearchMode ? (
-                        <div className="px-4 md:px-12 py-6">
+                        <div className="px-4 md:px-12 py-6 pt-28">
+                            {/* Search Bar */}
+                            <div className="max-w-4xl mx-auto mb-8">
+                                <form onSubmit={handleSearch} className="relative">
+                                    <input
+                                        ref={searchInputRef}
+                                        type="text"
+                                        value={searchQuery}
+                                        onChange={e => setSearchQuery(e.target.value)}
+                                        placeholder="Search anime..."
+                                        className="w-full px-6 py-4 bg-transparent text-white rounded-lg border border-gray-700 focus:border-blue-500 focus:outline-none text-lg"
+                                    />
+                                    <button
+                                        type="submit"
+                                        className="absolute right-4 top-1/2 -translate-y-1/2 bg-blue-600 hover:bg-blue-700 text-white px-6 py-2 rounded-lg transition"
+                                    >
+                                        Search
+                                    </button>
+                                </form>
+                            </div>
+
                             <div className="flex items-center justify-between mb-6">
                                 <h2 className="text-white text-xl font-bold">
                                     {searching ? 'Searching...' : `Results for "${searchQuery}"`}
                                 </h2>
                                 <button onClick={clearSearch}
-                                    className="text-zinc-400 hover:text-white text-sm transition">← Back</button>
+                                    className="flex items-center gap-2 text-zinc-400 hover:text-white text-sm transition font-medium">
+                                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 19l-7-7m0 0l7-7m-7 7h18" />
+                                    </svg>
+                                    Back
+                                </button>
                             </div>
                             {searching ? (
                                 <div className="flex items-center justify-center py-20">

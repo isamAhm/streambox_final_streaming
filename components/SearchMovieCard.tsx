@@ -1,4 +1,5 @@
 import React, { useCallback } from 'react';
+import { useRouter } from 'next/router';
 import { PlayCircleIcon } from '@heroicons/react/24/solid';
 import { MovieInterface } from '@/types';
 import useInfoModalStore from '@/hooks/useInfoModalStore';
@@ -9,10 +10,17 @@ interface SearchMovieCardProps {
 
 const SearchMovieCard: React.FC<SearchMovieCardProps> = React.memo(({ data }) => {
     const { openModal } = useInfoModalStore();
+    const router = useRouter();
 
     const handleClick = useCallback(() => {
-        openModal(data.id);
-    }, [openModal, data.id]);
+        // Check if it's an anime item
+        if (data.type === 'anime' || data.id.startsWith('anime_')) {
+            const animeId = data.id.replace('anime_', '');
+            router.push(`/anime/${animeId}`);
+        } else {
+            openModal(data.id);
+        }
+    }, [openModal, data.id, data.type, router]);
 
     return (
         <div className="group relative w-full cursor-pointer" onClick={handleClick}>
@@ -24,6 +32,20 @@ const SearchMovieCard: React.FC<SearchMovieCardProps> = React.memo(({ data }) =>
                     draggable={false}
                     className="object-cover w-full h-full transition-all duration-300 md:group-hover:scale-105 md:group-hover:brightness-75"
                 />
+
+                {/* Type Badge */}
+                {data.type && (
+                    <div className="absolute top-2 right-2 z-10">
+                        <span className={`text-xs font-bold px-2 py-1 rounded ${data.type === 'anime'
+                                ? 'bg-pink-600 text-white'
+                                : data.type === 'tv'
+                                    ? 'bg-blue-600 text-white'
+                                    : 'bg-gray-700 text-white'
+                            }`}>
+                            {data.type === 'anime' ? 'ANIME' : data.type === 'tv' ? 'TV' : 'MOVIE'}
+                        </span>
+                    </div>
+                )}
 
                 {/* Minimalistic Hover Overlay - Desktop only */}
                 <div className="hidden md:block absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300">

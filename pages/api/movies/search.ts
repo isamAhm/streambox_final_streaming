@@ -167,7 +167,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
         // Guest mode: No authentication required for search
 
-        const { query, type = 'all', page = '1', limit = '20' } = req.query;
+        const { query, type = 'all', page = '1', limit = '20', quick } = req.query;
 
         if (!query || typeof query !== 'string') {
             return res.status(400).json({ error: 'Query parameter is required' });
@@ -220,6 +220,74 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         console.log(`📊 Found ${dbResults.length} results in database`);
 
         // ============================================
+        // STEP 1.5: Search Anime via browse API
+        // ============================================
+        let animeResults: any[] = [];
+        if (type === 'all' || type === 'anime') {
+            try {
+                const animeSearchStart = Date.now();
+                console.log(`🎌 Searching anime for: "${query}"`);
+
+                // Use internal browse API for anime search
+                const protocol = req.headers['x-forwarded-proto'] || 'http';
+                const host = req.headers.host || 'localhost:3000';
+                const animeApiUrl = `${protocol}://${host}/api/anime/browse?query=${encodeURIComponent(query)}&page=1`;
+                console.log(`🔗 Fetching anime from: ${animeApiUrl}`);
+
+                const animeResponse = await fetch(animeApiUrl, {
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                });
+
+                if (!animeResponse.ok) {
+                    const errorText = await animeResponse.text();
+                    console.error(`❌ Anime browse API error: ${animeResponse.status} ${animeResponse.statusText}`);
+                    console.error(`Error body: ${errorText}`);
+                    throw new Error(`Anime API returned ${animeResponse.status}: ${errorText}`);
+                }
+
+                const animeData = await animeResponse.json();
+                console.log(`📦 Anime API returned ${animeData.results?.length || 0} results`);
+
+                if (animeData.results && animeData.results.length > 0) {
+                    animeResults = animeData.results.slice(0, 10).map((anime: any) => {
+                        const result = {
+                            id: `anime_${anime.tmdbId}`,
+                            title: anime.title,
+                            description: anime.overview || '',
+                            thumbnailUrl: anime.image || '/images/default-blue.png',
+                            genre: anime.genres ? anime.genres.join(', ') : '',
+                            duration: '',
+                            videoUrl: '',
+                            imdbId: `anime_${anime.tmdbId}`,
+                            tmdbId: anime.tmdbId,
+                            year: anime.year ? parseInt(anime.year) : undefined,
+                            rating: anime.rating || 0,
+                            type: 'anime'
+                        };
+                        console.log(`📺 Mapped anime: ${result.title} (id: ${result.id}, type: ${result.type})`);
+                        return result;
+                    });
+
+                    const animeSearchTime = Date.now() - animeSearchStart;
+                    console.log(`⚡ Anime search completed in ${animeSearchTime}ms`);
+                    console.log(`📊 Found ${animeResults.length} anime results`);
+                } else {
+                    console.log(`⚠️ No anime results found for "${query}"`);
+                }
+            } catch (error: any) {
+                console.error('❌ Anime search error:', error.message);
+                console.error('Stack:', error.stack);
+            }
+        } else {
+            console.log(`⏭️ Skipping anime search (type: ${type})`);
+        }
+
+        // Combine all results
+        const allResults = [...dbResults, ...animeResults];
+
+        // ============================================
         // STEP 2: Return Database Results Immediately
         // ============================================
         const totalTime = Date.now() - startTime;
@@ -228,24 +296,26 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         const existingIds = dbResults.map(r => r.imdbId);
 
         // ============================================
-        // STEP 3: Trigger Background Enrichment
+        // STEP 3: Trigger Background Enrichment (only for non-quick searches)
         // ============================================
         // Fire and forget - don't wait for this to complete
         // Always enrich to keep database growing
-        console.log(`🔄 Triggering background enrichment for "${query}"`);
-        cacheAdditionalResults(query, type as string, existingIds).catch(err => {
-            console.error('Background enrichment error:', err);
-        });
+        if (!quick) {
+            console.log(`🔄 Triggering background enrichment for "${query}"`);
+            cacheAdditionalResults(query, type as string, existingIds).catch(err => {
+                console.error('Background enrichment error:', err);
+            });
+        }
 
         // Return immediately with database results
         return res.status(200).json({
             success: true,
             query,
-            results: dbResults,
+            results: allResults,
             page: pageNum,
-            count: dbResults.length,
-            source: 'database',
-            enriching: true, // Indicates background fetch is happening
+            count: allResults.length,
+            source: 'database+anime',
+            enriching: !quick, // Indicates background fetch is happening
             performance: {
                 totalTime: `${totalTime}ms`,
                 dbSearchTime: `${dbSearchTime}ms`

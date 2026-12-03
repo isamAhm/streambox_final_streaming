@@ -91,9 +91,6 @@ const Navbar = () => {
     }
   }, [mutateNotifications]);
 
-  // Detect anime section
-  const isAnimePage = router.pathname.startsWith('/anime');
-
   // Handle search input change with debounce
   const handleSearchChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     const value = e.target.value;
@@ -110,17 +107,21 @@ const Navbar = () => {
     debounceTimer.current = setTimeout(async () => {
       setIsSearching(true);
       try {
-        if (isAnimePage) {
-          // Anime search
-          const response = await axios.get(`/api/anime/search?q=${encodeURIComponent(value)}`);
-          const results = response.data.results || [];
-          setSearchSuggestions(results.slice(0, 5));
-        } else {
-          // Movie/show search
-          const response = await axios.get(`/api/movies/search?query=${encodeURIComponent(value)}&quick=true`);
-          const results = Array.isArray(response.data) ? response.data : response.data.results || [];
-          setSearchSuggestions(results.slice(0, 5));
-        }
+        // Always use unified search API
+        const response = await axios.get(`/api/movies/search?query=${encodeURIComponent(value)}&quick=true`);
+        const results = Array.isArray(response.data) ? response.data : response.data.results || [];
+        console.log('🔍 Search results:', results.slice(0, 5)); // Log first 5 results for debugging
+        console.log('🔍 Result types:', results.slice(0, 5).map((r: any) => ({ id: r.id, type: r.type, title: r.title })));
+
+        // Prioritize anime results if available, then mix with others
+        const animeResults = results.filter((r: any) => r.type === 'anime' || r.id.toString().startsWith('anime_'));
+        const otherResults = results.filter((r: any) => r.type !== 'anime' && !r.id.toString().startsWith('anime_'));
+
+        // Take up to 3 anime and 2 others for a good mix
+        const mixedResults = [...animeResults.slice(0, 3), ...otherResults.slice(0, 2)];
+        console.log('🎯 Mixed suggestions:', mixedResults.map((r: any) => ({ id: r.id, type: r.type })));
+
+        setSearchSuggestions(mixedResults);
         setShowSuggestions(true);
       } catch {
         setSearchSuggestions([]);
@@ -129,7 +130,7 @@ const Navbar = () => {
         setIsSearching(false);
       }
     }, 300);
-  }, [isAnimePage]);
+  }, []);
 
   // Close suggestions when clicking outside
   useEffect(() => {
@@ -154,22 +155,41 @@ const Navbar = () => {
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
     if (!searchQuery.trim()) return;
+
+    // Check if we're on an anime page
+    const isAnimePage = router.pathname.startsWith('/anime');
+
     if (isAnimePage) {
-      // Navigate to anime page with search query — the page handles it
+      // Stay on anime page with search query
       router.push(`/anime?q=${encodeURIComponent(searchQuery)}`);
     } else {
+      // Go to unified search page
       router.push(`/search?q=${encodeURIComponent(searchQuery)}`);
     }
+
     setShowSearch(false);
     setSearchQuery('');
     setSearchSuggestions([]);
     setShowSuggestions(false);
   };
 
-  const handleSuggestionClick = (id: string) => {
-    if (isAnimePage) {
+  const handleSuggestionClick = (id: string, itemType: string) => {
+    console.log('🔍 Suggestion clicked:', { id, itemType, startsWithAnime: id.startsWith('anime_') });
+
+    // Check ID pattern FIRST (most reliable)
+    if (id.startsWith('anime_')) {
+      const animeId = id.replace('anime_', '');
+      console.log('✅ Routing to anime page (by ID):', `/anime/${animeId}`);
+      router.push(`/anime/${animeId}`);
+    }
+    // Then check type
+    else if (itemType === 'anime') {
+      console.log('✅ Routing to anime page (by type):', `/anime/${id}`);
       router.push(`/anime/${id}`);
-    } else {
+    }
+    // Default: open modal
+    else {
+      console.log('✅ Opening info modal for:', id);
       openModal(id);
     }
     setShowSearch(false);
@@ -218,7 +238,7 @@ const Navbar = () => {
                   type="text"
                   value={searchQuery}
                   onChange={handleSearchChange}
-                  placeholder={isAnimePage ? 'Search anime...' : 'Search movies & shows...'}
+                  placeholder="Search movies, shows & anime..."
                   className="flex-1 md:flex-initial px-4 py-2 bg-black bg-opacity-70 text-white border border-gray-600 rounded-md focus:outline-none focus:border-white transition md:w-64"
                   autoFocus
                 />
@@ -237,22 +257,18 @@ const Navbar = () => {
                   style={{ scrollbarWidth: 'thin', scrollbarColor: '#3f3f46 transparent' }}
                 >
                   {searchSuggestions.map((item) => {
-                    const isAnime = isAnimePage;
+                    const isAnime = item.type === 'anime';
                     const id = String(item.id);
-                    const thumb = isAnime ? item.image : item.thumbnailUrl;
-                    const label = isAnime ? (item.title?.english || item.title?.romaji) : item.title;
-                    const meta1 = isAnime ? item.releaseDate : item.year;
-                    const meta2 = isAnime
-                      ? (item.type ? item.type : null)
-                      : (item.type === 'tv' ? 'TV Show' : item.type ? 'Movie' : null);
-                    const rating = item.rating
-                      ? (isAnime ? (item.rating / 10).toFixed(1) : item.rating.toFixed(1))
-                      : null;
+                    const thumb = item.thumbnailUrl;
+                    const label = item.title;
+                    const meta1 = item.year;
+                    const meta2 = item.type === 'tv' ? 'TV Show' : item.type === 'anime' ? 'Anime' : item.type ? 'Movie' : null;
+                    const rating = item.rating ? item.rating.toFixed(1) : null;
 
                     return (
                       <div
                         key={id}
-                        onClick={() => handleSuggestionClick(id)}
+                        onClick={() => handleSuggestionClick(id, item.type)}
                         className="flex items-center gap-3 p-3 hover:bg-zinc-800 cursor-pointer transition"
                       >
                         <img src={thumb} alt={label} className="w-12 h-16 object-cover rounded" />
