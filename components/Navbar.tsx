@@ -33,6 +33,7 @@ const Navbar = () => {
   const searchRef = useRef<HTMLDivElement>(null);
   const notificationRef = useRef<HTMLDivElement>(null);
   const debounceTimer = useRef<NodeJS.Timeout>();
+  const searchQueryRef = useRef<string>(''); // Track current search query
 
   const { notifications, unreadCount, mutate: mutateNotifications } = useNotifications();
 
@@ -95,6 +96,7 @@ const Navbar = () => {
   const handleSearchChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     const value = e.target.value;
     setSearchQuery(value);
+    searchQueryRef.current = value;
 
     if (debounceTimer.current) clearTimeout(debounceTimer.current);
 
@@ -106,24 +108,103 @@ const Navbar = () => {
 
     debounceTimer.current = setTimeout(async () => {
       setIsSearching(true);
+
       try {
-        // Always use unified search API
-        const response = await axios.get(`/api/movies/search?query=${encodeURIComponent(value)}&quick=true`);
-        const results = Array.isArray(response.data) ? response.data : response.data.results || [];
-        console.log('🔍 Search results:', results.slice(0, 5)); // Log first 5 results for debugging
-        console.log('🔍 Result types:', results.slice(0, 5).map((r: any) => ({ id: r.id, type: r.type, title: r.title })));
+        // Request database first (fast) - get more results for better sorting
+        const dbPromise = axios.get(`/api/movies/search?query=${encodeURIComponent(value)}&source=database&limit=10`);
 
-        // Prioritize anime results if available, then mix with others
-        const animeResults = results.filter((r: any) => r.type === 'anime' || r.id.toString().startsWith('anime_'));
-        const otherResults = results.filter((r: any) => r.type !== 'anime' && !r.id.toString().startsWith('anime_'));
+        // Request TMDB in parallel (slower) - get more results for better sorting
+        const tmdbPromise = axios.get(`/api/movies/search?query=${encodeURIComponent(value)}&source=tmdb&limit=10`);
 
-        // Take up to 3 anime and 2 others for a good mix
-        const mixedResults = [...animeResults.slice(0, 3), ...otherResults.slice(0, 2)];
-        console.log('🎯 Mixed suggestions:', mixedResults.map((r: any) => ({ id: r.id, type: r.type })));
+        // Wait for database results first
+        const dbResponse = await dbPromise;
 
-        setSearchSuggestions(mixedResults);
+        // Check if query is still current
+        if (value !== searchQueryRef.current) {
+          console.log('🚫 Ignoring stale database response');
+          return;
+        }
+
+        const dbResults = Array.isArray(dbResponse.data) ? dbResponse.data : dbResponse.data.results || [];
+
+        // Show database results immediately
+        setSearchSuggestions(dbResults.slice(0, 5));
         setShowSuggestions(true);
-      } catch {
+        console.log('🔍 [DB] Showing results:', dbResults.length);
+
+        // Wait for TMDB results and merge
+        try {
+          const tmdbResponse = await tmdbPromise;
+
+          // Check again if query is still current
+          if (value !== searchQueryRef.current) {
+            console.log('🚫 Ignoring stale TMDB response');
+            return;
+          }
+
+          const tmdbResults = Array.isArray(tmdbResponse.data) ? tmdbResponse.data : tmdbResponse.data.results || [];
+
+          // Merge and deduplicate by type + tmdbId
+          const merged = [...dbResults];
+          const seenKeys = new Set(
+            dbResults
+              .filter((r: any) => r.tmdbId)
+              .map((r: any) => `${r.type}_${r.tmdbId}`)
+          );
+
+          for (const tmdbItem of tmdbResults) {
+            const key = `${tmdbItem.type}_${tmdbItem.tmdbId}`;
+            if (!seenKeys.has(key)) {
+              merged.push(tmdbItem);
+              seenKeys.add(key);
+            }
+          }
+
+          // Sort by relevance: Exact match > Partial match > Type priority > Rating
+          const queryLower = value.toLowerCase();
+          const sorted = merged.sort((a: any, b: any) => {
+            const aTitleLower = a.title.toLowerCase();
+            const bTitleLower = b.title.toLowerCase();
+
+            // 1. Exact match first
+            const aExact = aTitleLower === queryLower;
+            const bExact = bTitleLower === queryLower;
+            if (aExact && !bExact) return -1;
+            if (!aExact && bExact) return 1;
+
+            // 2. Starts with query
+            const aStarts = aTitleLower.startsWith(queryLower);
+            const bStarts = bTitleLower.startsWith(queryLower);
+            if (aStarts && !bStarts) return -1;
+            if (!aStarts && bStarts) return 1;
+
+            // 3. Contains query earlier in title
+            const aIndex = aTitleLower.indexOf(queryLower);
+            const bIndex = bTitleLower.indexOf(queryLower);
+            if (aIndex !== bIndex) return aIndex - bIndex;
+
+            // 4. Type priority: anime > database > tmdb
+            if (a.type === 'anime' && b.type !== 'anime') return -1;
+            if (a.type !== 'anime' && b.type === 'anime') return 1;
+
+            const aIsDb = !a.id.startsWith('tmdb_') && !a.id.startsWith('anime_');
+            const bIsDb = !b.id.startsWith('tmdb_') && !b.id.startsWith('anime_');
+            if (aIsDb && !bIsDb) return -1;
+            if (!aIsDb && bIsDb) return 1;
+
+            // 5. Rating
+            return (b.rating || 0) - (a.rating || 0);
+          });
+
+          setSearchSuggestions(sorted.slice(0, 5));
+          console.log('🔍 [MERGED] Total results:', sorted.length);
+
+        } catch (tmdbError) {
+          console.error('TMDB search failed, keeping database results', tmdbError);
+        }
+
+      } catch (error) {
+        console.error('Search failed:', error);
         setSearchSuggestions([]);
         setShowSuggestions(false);
       } finally {
@@ -173,7 +254,7 @@ const Navbar = () => {
     setShowSuggestions(false);
   };
 
-  const handleSuggestionClick = (id: string, itemType: string) => {
+  const handleSuggestionClick = async (id: string, itemType: string) => {
     console.log('🔍 Suggestion clicked:', { id, itemType, startsWithAnime: id.startsWith('anime_') });
 
     // Check ID pattern FIRST (most reliable)
@@ -181,21 +262,57 @@ const Navbar = () => {
       const animeId = id.replace('anime_', '');
       console.log('✅ Routing to anime page (by ID):', `/anime/${animeId}`);
       router.push(`/anime/${animeId}`);
+      setShowSearch(false);
+      setSearchQuery('');
+      setSearchSuggestions([]);
+      setShowSuggestions(false);
+      return;
     }
     // Then check type
     else if (itemType === 'anime') {
       console.log('✅ Routing to anime page (by type):', `/anime/${id}`);
       router.push(`/anime/${id}`);
+      setShowSearch(false);
+      setSearchQuery('');
+      setSearchSuggestions([]);
+      setShowSuggestions(false);
+      return;
+    }
+    // Check if needs hydration
+    else if (id.startsWith('tmdb_')) {
+      try {
+        // Extract type and tmdbId from id format: tmdb_{type}_{id}
+        const parts = id.split('_');
+        const type = parts[1];
+        const tmdbId = parts[2];
+
+        console.log(`💧 Hydrating: ${type} ${tmdbId}`);
+
+        const response = await axios.post('/api/movies/hydrate', {
+          type,
+          tmdbId: parseInt(tmdbId)
+        });
+
+        // Open modal with the database ID
+        openModal(response.data.id);
+      } catch (error) {
+        console.error('Hydration failed:', error);
+      }
+      setShowSearch(false);
+      setSearchQuery('');
+      setSearchSuggestions([]);
+      setShowSuggestions(false);
+      return;
     }
     // Default: open modal
     else {
       console.log('✅ Opening info modal for:', id);
       openModal(id);
+      setShowSearch(false);
+      setSearchQuery('');
+      setSearchSuggestions([]);
+      setShowSuggestions(false);
     }
-    setShowSearch(false);
-    setSearchQuery('');
-    setSearchSuggestions([]);
-    setShowSuggestions(false);
   };
 
   return (

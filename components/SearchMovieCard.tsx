@@ -1,8 +1,9 @@
-import React, { useCallback } from 'react';
+import React, { useCallback, useState } from 'react';
 import { useRouter } from 'next/router';
 import { PlayCircleIcon } from '@heroicons/react/24/solid';
 import { MovieInterface } from '@/types';
 import useInfoModalStore from '@/hooks/useInfoModalStore';
+import axios from 'axios';
 
 interface SearchMovieCardProps {
     data: MovieInterface;
@@ -11,19 +12,55 @@ interface SearchMovieCardProps {
 const SearchMovieCard: React.FC<SearchMovieCardProps> = React.memo(({ data }) => {
     const { openModal } = useInfoModalStore();
     const router = useRouter();
+    const [isHydrating, setIsHydrating] = useState(false);
 
-    const handleClick = useCallback(() => {
+    const handleClick = useCallback(async () => {
         // Check if it's an anime item
         if (data.type === 'anime' || data.id.startsWith('anime_')) {
             const animeId = data.id.replace('anime_', '');
             router.push(`/anime/${animeId}`);
-        } else {
-            openModal(data.id);
+            return;
         }
+
+        // Check if it's a TMDB result that needs hydration
+        if (data.id.startsWith('tmdb_')) {
+            setIsHydrating(true);
+            try {
+                // Extract type and tmdbId from id format: tmdb_{type}_{id}
+                const parts = data.id.split('_');
+                const type = parts[1]; // 'movie' or 'tv'
+                const tmdbId = parts[2];
+
+                console.log(`💧 Hydrating: ${type} ${tmdbId}`);
+
+                const response = await axios.post('/api/movies/hydrate', {
+                    type,
+                    tmdbId: parseInt(tmdbId)
+                });
+
+                // Open modal with the database ID
+                openModal(response.data.id);
+            } catch (error) {
+                console.error('Hydration failed:', error);
+            } finally {
+                setIsHydrating(false);
+            }
+            return;
+        }
+
+        // Regular database entry
+        openModal(data.id);
     }, [openModal, data.id, data.type, router]);
 
     return (
         <div className="group relative w-full cursor-pointer" onClick={handleClick}>
+            {/* Loading overlay for hydration */}
+            {isHydrating && (
+                <div className="absolute inset-0 z-20 bg-black/70 flex items-center justify-center rounded-md">
+                    <div className="animate-spin rounded-full h-8 w-8 border-t-2 border-b-2 border-white"></div>
+                </div>
+            )}
+
             {/* Poster Image */}
             <div className="relative aspect-[2/3] w-full overflow-hidden rounded-md bg-zinc-800">
                 <img
@@ -37,10 +74,10 @@ const SearchMovieCard: React.FC<SearchMovieCardProps> = React.memo(({ data }) =>
                 {data.type && (
                     <div className="absolute top-2 right-2 z-10">
                         <span className={`text-xs font-bold px-2 py-1 rounded ${data.type === 'anime'
-                                ? 'bg-pink-600 text-white'
-                                : data.type === 'tv'
-                                    ? 'bg-blue-600 text-white'
-                                    : 'bg-gray-700 text-white'
+                            ? 'bg-pink-600 text-white'
+                            : data.type === 'tv'
+                                ? 'bg-blue-600 text-white'
+                                : 'bg-gray-700 text-white'
                             }`}>
                             {data.type === 'anime' ? 'ANIME' : data.type === 'tv' ? 'TV' : 'MOVIE'}
                         </span>

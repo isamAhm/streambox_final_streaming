@@ -147,6 +147,43 @@ const Watch = () => {
     );
   }
 
+  // Check if content can be played
+  if (!data.tmdbId && !data.imdbId) {
+    return (
+      <div className="h-screen w-screen bg-black flex flex-col items-center justify-center gap-4 px-4">
+        <h1 className="text-white text-2xl md:text-4xl font-bold text-center">Content Not Available</h1>
+        <p className="text-zinc-400 text-center max-w-md">
+          This title isn&apos;t available to watch yet. It may become available in the future.
+        </p>
+        <button
+          onClick={() => router.back()}
+          className="flex items-center gap-2 bg-white text-black px-6 py-3 rounded-lg hover:bg-zinc-200 transition mt-4"
+        >
+          <ArrowLeftIcon className="w-5 h-5" />
+          Go Back
+        </button>
+      </div>
+    );
+  }
+
+  if (sources.length === 0 && !isLoading) {
+    return (
+      <div className="h-screen w-screen bg-black flex flex-col items-center justify-center gap-4 px-4">
+        <h1 className="text-white text-2xl md:text-4xl font-bold text-center">No Stream Available</h1>
+        <p className="text-zinc-400 text-center max-w-md">
+          We couldn&apos;t find a playable source for this title. Please try again later.
+        </p>
+        <button
+          onClick={() => router.back()}
+          className="flex items-center gap-2 bg-white text-black px-6 py-3 rounded-lg hover:bg-zinc-200 transition mt-4"
+        >
+          <ArrowLeftIcon className="w-5 h-5" />
+          Go Back
+        </button>
+      </div>
+    );
+  }
+
   const currentSource = sources[currentSourceIndex];
 
   return (

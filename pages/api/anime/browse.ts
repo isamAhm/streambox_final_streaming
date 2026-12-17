@@ -27,7 +27,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     try {
         let url: string;
         if (query) {
-            url = `https://api.themoviedb.org/3/search/tv?api_key=${TMDB_KEY}&query=${encodeURIComponent(query as string)}&page=${page}&with_genres=16`;
+            // Remove unsupported with_genres parameter from search endpoint
+            url = `https://api.themoviedb.org/3/search/tv?api_key=${TMDB_KEY}&query=${encodeURIComponent(query as string)}&page=${page}`;
         } else {
             url = `https://api.themoviedb.org/3/discover/tv?api_key=${TMDB_KEY}&with_genres=16&with_origin_country=JP&sort_by=${sort}&page=${page}&vote_count.gte=10`;
         }
@@ -36,7 +37,19 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         if (!r.ok) return res.status(r.status).json({ error: 'TMDB error' });
         const data = await r.json();
 
-        const results = (data.results || []).map((item: any) => ({
+        // When query is present, filter results to keep only anime:
+        // - Must have genre_ids including 16 (Animation)
+        // - Must have origin_country including "JP" (Japan)
+        let rawResults = data.results || [];
+        if (query) {
+            rawResults = rawResults.filter((item: any) => {
+                const hasAnimationGenre = (item.genre_ids || []).includes(16);
+                const isJapanese = (item.origin_country || []).includes('JP');
+                return hasAnimationGenre && isJapanese;
+            });
+        }
+
+        const results = rawResults.map((item: any) => ({
             tmdbId: item.id,
             title: item.name,
             image: item.poster_path ? `${TMDB_IMG}/w300${item.poster_path}` : null,
