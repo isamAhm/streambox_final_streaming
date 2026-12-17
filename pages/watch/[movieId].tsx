@@ -54,17 +54,32 @@ const Watch = () => {
   // Track watch progress
   useEffect(() => {
     if (!movieId || typeof movieId !== 'string') return;
-    axios.post('/api/watch-history/update', { movieId, progress: 0 })
+
+    // Determine media type from movieId or data
+    const mediaType = movieId.startsWith('tmdb-tv-') ? 'tv' : (data?.type || 'movie');
+    const movieTitle = data?.title || 'Unknown';
+
+    axios.post('/api/watch-history/update', {
+      movieId,
+      progress: 0,
+      title: movieTitle,
+      type: mediaType
+    })
       .then(() => mutate('/api/watch-history'))
       .catch(() => { });
     watchStartTimeRef.current = Date.now();
     progressIntervalRef.current = setInterval(() => {
       const watchDuration = (Date.now() - watchStartTimeRef.current) / 1000;
       const estimatedProgress = Math.min((watchDuration / 7200) * 100, 95);
-      axios.post('/api/watch-history/update', { movieId, progress: estimatedProgress }).catch(() => { });
+      axios.post('/api/watch-history/update', {
+        movieId,
+        progress: estimatedProgress,
+        title: movieTitle,
+        type: mediaType
+      }).catch(() => { });
     }, 30000);
     return () => { if (progressIntervalRef.current) clearInterval(progressIntervalRef.current); };
-  }, [movieId]);
+  }, [movieId, data]);
 
   // Build streaming sources
   useEffect(() => {

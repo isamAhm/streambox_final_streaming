@@ -2,6 +2,10 @@ import React, { useState, useEffect, useRef } from 'react';
 import { ArrowLeftIcon, ListBulletIcon, XMarkIcon, PlayIcon } from '@heroicons/react/24/outline';
 import { useRouter } from 'next/router';
 import { streamingService, StreamingSource } from '@/libs/streaming';
+import axios from 'axios';
+import { mutate as globalMutate } from 'swr';
+import { useGuestMode } from '@/contexts/GuestModeContext';
+import useGuestContinueWatching from '@/hooks/useGuestContinueWatching';
 
 export default function AnimeWatchPage() {
     const router = useRouter();
@@ -9,6 +13,9 @@ export default function AnimeWatchPage() {
         animeId: string; ep: string; season?: string; title?: string; dub?: string;
         tmdbId?: string; imdbId?: string; displaySeason?: string; displayEp?: string;
     };
+
+    const { isGuestMode } = useGuestMode();
+    const { addGuestWatchItem } = useGuestContinueWatching();
 
     const [sources, setSources] = useState<StreamingSource[]>([]);
     const [currentSourceIndex, setCurrentSourceIndex] = useState(0);
@@ -19,6 +26,11 @@ export default function AnimeWatchPage() {
     const [seasonData, setSeasonData] = useState<Array<{ number: number; name: string; episodeCount: number; tmdbSeasonNumber: number; episodeOffset: number }>>([]);
     const [epsLoading, setEpsLoading] = useState(false);
     const activeEpRef = useRef<HTMLButtonElement>(null);
+
+    // Watch history tracking
+    const progressIntervalRef = useRef<NodeJS.Timeout | null>(null);
+    const watchStartTimeRef = useRef<number>(Date.now());
+    const [animeDbId, setAnimeDbId] = useState<string | null>(null);
 
     const title = animeTitle ? decodeURIComponent(animeTitle) : 'Anime';
     const currentEpNum = parseInt(ep) || 1;
@@ -71,6 +83,101 @@ export default function AnimeWatchPage() {
 
         buildSources();
     }, [router.isReady, tmdbId, imdbId, ep, season, animeId]);
+
+    // Fetch anime DB ID and track watch history
+    useEffect(() => {
+        if (!animeId || !router.isReady) return;
+
+        // Fetch or create the anime's database record and track watch history
+        const trackWatchHistory = async () => {
+            try {
+                // Get TMDB ID and other info
+                let resolvedTmdbId = tmdbId ? parseInt(tmdbId) : undefined;
+                let resolvedImdbId = imdbId;
+                let animeTitle = title;
+
+                if (!resolvedTmdbId) {
+                    const res = await fetch(`/api/anime/tmdb-info/${animeId}`);
+                    if (res.ok) {
+                        const data = await res.json();
+                        resolvedTmdbId = data.tmdbId;
+                        resolvedImdbId = data.imdbId;
+                        animeTitle = data.title || title;
+                    }
+                }
+
+                if (isGuestMode) {
+                    // For guest mode, use sessionStorage
+                    if (resolvedTmdbId) {
+                        addGuestWatchItem({
+                            movieId: `anime-${resolvedTmdbId}`,
+                            progress: 0,
+                            lastWatched: new Date().toISOString(),
+                            movieTitle: animeTitle,
+                            movieImage: '', // Could fetch from TMDB if needed
+                        });
+                        setAnimeDbId(`anime-${resolvedTmdbId}`); // Set a temporary ID for progress tracking
+                    }
+                } else if (resolvedTmdbId) {
+                    // For authenticated users, track in database
+                    const response = await axios.post('/api/anime/watch-history/track', {
+                        tmdbId: resolvedTmdbId,
+                        imdbId: resolvedImdbId,
+                        title: animeTitle,
+                        progress: 0,
+                        season: currentSeason,
+                        episode: currentEpNum,
+                    });
+
+                    if (response.data.movieId) {
+                        setAnimeDbId(response.data.movieId);
+                        globalMutate('/api/watch-history');
+                    }
+                }
+            } catch (error) {
+                console.error('Failed to track watch history:', error);
+            }
+        };
+
+        trackWatchHistory();
+    }, [animeId, tmdbId, imdbId, title, currentSeason, currentEpNum, router.isReady, isGuestMode, addGuestWatchItem]);
+
+    // Update progress periodically
+    useEffect(() => {
+        if (!animeDbId) return;
+
+        watchStartTimeRef.current = Date.now();
+
+        // Update progress every 30 seconds
+        progressIntervalRef.current = setInterval(() => {
+            const watchDuration = (Date.now() - watchStartTimeRef.current) / 1000; // in seconds
+            // Estimate progress based on typical anime episode length (24 minutes = 1440 seconds)
+            const estimatedProgress = Math.min((watchDuration / 1440) * 100, 95);
+
+            if (isGuestMode) {
+                // Update guest mode progress in sessionStorage
+                addGuestWatchItem({
+                    movieId: animeDbId,
+                    progress: estimatedProgress,
+                    lastWatched: new Date().toISOString(),
+                    movieTitle: title,
+                    movieImage: '',
+                });
+            } else {
+                // Update database for authenticated users
+                axios.post('/api/watch-history/update', {
+                    movieId: animeDbId,
+                    progress: estimatedProgress
+                }).catch((err) => console.error('Failed to update progress:', err));
+            }
+        }, 30000); // Every 30 seconds
+
+        return () => {
+            if (progressIntervalRef.current) {
+                clearInterval(progressIntervalRef.current);
+            }
+        };
+    }, [animeDbId, isGuestMode, addGuestWatchItem, title]);
 
     // Load season data for drawer
     useEffect(() => {
