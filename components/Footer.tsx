@@ -71,7 +71,7 @@ const Footer: React.FC = () => {
                         </p>
 
                         <p className="text-zinc-500 text-[11px]">
-                            © {new Date().getFullYear()} StreamBox ·
+                            © 2023 StreamBox ·
                             Developed by{' '}
                             <span className="text-zinc-300 font-medium">Isam</span>
                         </p>
